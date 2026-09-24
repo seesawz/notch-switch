@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var panelController: NotchPanelController?
     private var statusItemController: StatusItemController?
 
-    private var guideWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var debugWindow: NSWindow?
     private var auxiliaryWindows: [NSWindow] = []
     /// 系统偏好订阅（当前只有「减弱动态效果」→ 面板动画档位）
@@ -43,8 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         permissions.onAccessibilityGranted = { [weak self] in
-            // 不抢焦点，只把引导窗口提到本 App 最前，让用户看到状态已更新
-            self?.guideWindow?.orderFront(nil)
+            if self?.settingsWindow != nil {
+                self?.showSettings(section: .permissions)
+            }
         }
 
         // 窗口枚举是 AX 事件驱动 + 首次全量枚举，启动时跑一次
@@ -60,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     windowList: windowList,
                     thumbnails: thumbnails,
                     selection: selection,
+                    settings: settings,
                     display: display,
                     onActivate: { [weak self] window in self?.activate(window) }
                 )
@@ -81,6 +83,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.$hoverWithoutNotch
             .sink { [weak self] hoverWithoutNotch in
                 self?.panelController?.hoverWithoutNotch = hoverWithoutNotch
+            }
+            .store(in: &subscriptions)
+
+        settings.$collapseDelay
+            .sink { [weak self] collapseDelay in
+                self?.panelController?.collapseDelay = collapseDelay
             }
             .store(in: &subscriptions)
 
@@ -118,23 +126,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         controller.start()
 
-        let statusItem = StatusItemController(permissions: permissions, settings: settings)
+        let statusItem = StatusItemController(permissions: permissions)
         statusItem.setCallbacks(
             .init(
                 togglePanel: { [weak self] in self?.panelController?.toggle() },
-                toggleHoverWithoutNotch: { [weak self] in self?.settings.toggleHoverWithoutNotch() },
-                showDebugPanel: { [weak self] in self?.showDebugPanel() },
-                showPermissionGuide: { [weak self] in self?.showPermissionGuide() },
-                relaunch: { [weak self] in self?.relaunch() },
-                revealInFinder: {
-                    NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                },
+                showSettings: { [weak self] in self?.showSettings() },
                 quit: { NSApp.terminate(nil) }
             )
         )
         statusItemController = statusItem
 
-        showPermissionGuideIfMissing()
+        showSettingsIfPermissionsMissing()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -179,31 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // 早期版本用了一个「只提示一次」的持久化标记，用户关掉窗口后就再也没有入口了——
     // 而辅助功能的系统提示每次启动只弹一次，等于把用户堵死。这个标记已删除。
 
-    private func showPermissionGuideIfMissing() {
+    private func showSettingsIfPermissionsMissing() {
         guard !permissions.allGranted else { return }
-        Log.app.notice("权限未齐（辅助功能=\(self.permissions.accessibilityGranted, privacy: .public) 屏幕录制=\(self.permissions.screenRecordingGranted, privacy: .public)）→ 打开引导窗口")
+        Log.app.notice("权限未齐（辅助功能=\(self.permissions.accessibilityGranted, privacy: .public) 屏幕录制=\(self.permissions.screenRecordingGranted, privacy: .public)）→ 打开权限设置")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            self?.showPermissionGuide()
+            self?.showSettings(section: .permissions)
         }
-    }
-
-    private func showPermissionGuide() {
-        if let window = guideWindow {
-            present(window)
-            return
-        }
-        let window = makeWindow(
-            title: "NotchSwitch 权限",
-            view: AnyView(
-                PermissionGuideView(
-                    permissions: permissions,
-                    onRelaunch: { [weak self] in self?.relaunch() }
-                )
-            ),
-            styleMask: [.titled, .closable]
-        )
-        guideWindow = window
-        present(window)
     }
 
     // MARK: - 重启
@@ -248,9 +231,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         present(window)
     }
 
-    private func makeWindow(title: String, view: AnyView, styleMask: NSWindow.StyleMask) -> NSWindow {
+    private func showSettings(section: SettingsView.Section = .general) {
+        let view = AnyView(
+            SettingsView(
+                permissions: permissions,
+                settings: settings,
+                initialSection: section,
+                onRelaunch: { [weak self] in self?.relaunch() },
+                onShowDebug: { [weak self] in self?.showDebugPanel() }
+            )
+        )
+
+        if let window = settingsWindow {
+            window.contentView = NSHostingView(rootView: view)
+            present(window)
+            return
+        }
+
+        let window = makeWindow(
+            title: "NotchSwitch 设置",
+            view: view,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            size: CGSize(width: 820, height: 580)
+        )
+        settingsWindow = window
+        present(window)
+    }
+
+    private func makeWindow(
+        title: String,
+        view: AnyView,
+        styleMask: NSWindow.StyleMask,
+        size: CGSize = CGSize(width: 620, height: 520)
+    ) -> NSWindow {
         let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 620, height: 520),
+            contentRect: CGRect(origin: .zero, size: size),
             styleMask: styleMask,
             backing: .buffered,
             defer: false
@@ -286,7 +301,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var lines: [String] = []
         lines.append("NotchSwitch 调试信息")
         lines.append("时间: \(Date())")
-        lines.append("bundle: \(Bundle.main.bundleURL.path)")
         lines.append("")
         lines.append("== 屏幕 ==")
         for (index, screen) in NSScreen.screens.enumerated() {
@@ -323,8 +337,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         lines.append("== 权限 ==")
         lines.append("辅助功能: \(permissions.accessibilityGranted ? "已授权" : "未授权")")
         lines.append("屏幕录制: \(permissions.screenRecordingGranted ? "已授权" : "未授权")")
-        lines.append("运行位置: \(permissions.bundlePath)")
-        lines.append("在应用程序文件夹: \(permissions.isInApplicationsFolder)")
         lines.append("")
         lines.append("== 日志 ==")
         lines.append("终端查看:")

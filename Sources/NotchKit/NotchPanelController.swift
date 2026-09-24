@@ -20,7 +20,12 @@ public final class NotchPanelController {
     /// 展开后面板宽度上限
     public var expandedWidthLimit: CGFloat = 772
     /// 收起后延迟多久折叠（滞回，避免边界抖动）
-    public var collapseDelay: TimeInterval = 0.24
+    public var collapseDelay: TimeInterval = 0.24 {
+        didSet {
+            guard collapseDelay != oldValue, collapseWorkItem != nil else { return }
+            scheduleCollapse(after: collapseDelay)
+        }
+    }
     /// 无刘海屏幕上是否保留「顶部中央」悬停热区（PLAN.md §4.8「或按设置不启用」）。
     /// 有刘海的屏幕不受影响；关闭只停用悬停触发，菜单栏的「展开 / 收起」始终可用。
     public var hoverWithoutNotch = true {
@@ -59,7 +64,7 @@ public final class NotchPanelController {
     private let layerGuard = LayerGuard()
 
     private var screen: NSScreen?
-    private var notchFrame: CGRect = .zero
+    private var anchorRect: CGRect = .zero
     private var expandedSize: CGSize = .zero
     private var topInset: CGFloat = 33
 
@@ -102,15 +107,15 @@ public final class NotchPanelController {
             """
             面板启动: 屏幕=\(self.screen?.localizedName ?? "nil", privacy: .public) \
             有刘海=\(self.screen?.hasNotch ?? false, privacy: .public) \
-            刘海=\(self.notchFrame.debugString, privacy: .public) \
+            顶部锚点=\(self.anchorRect.debugString, privacy: .public) \
             顶部留白=\(Double(self.topInset), privacy: .public) \
             展开尺寸=\(Double(self.expandedSize.width), privacy: .public)x\(Double(self.expandedSize.height), privacy: .public) \
             level=\(self.panel.level.rawValue, privacy: .public)
             """
         )
 
-        hover.hotZoneProvider = { [weak self] in self?.currentHotZone() }
-        hover.onEnter = { [weak self] in self?.hoverEntered() }
+        hover.hotZoneProvider = { [weak self] in self?.currentHotZones() ?? [] }
+        hover.onEnter = { [weak self] screen in self?.hoverEntered(on: screen) }
         hover.onLeave = { [weak self] in self?.hoverExited() }
         hover.start()
 
@@ -300,10 +305,18 @@ public final class NotchPanelController {
 
     // MARK: - 悬停联动
 
-    private func hoverEntered() {
-        guard !isSuspended, !ownWindowPresented else { return }
+    private func hoverEntered(on targetScreen: NSScreen) {
+        guard !isSuspended, !ownWindowPresented else {
+            // 「悬停没反应」时这行直接给出原因（此前是静默 return，
+            // 层级守卫误闩时用户只会看到面板彻底无响应，无从排查）
+            Log.panel.debug(
+                "悬停触发被跳过: suspended=\(self.isSuspended, privacy: .public) 守卫=\(String(describing: self.layerGuard.blocker), privacy: .public) 自身窗口=\(self.ownWindowPresented, privacy: .public)"
+            )
+            return
+        }
         cancelPendingCollapse()
-        expand()
+        if targetScreen != screen { selectScreen(targetScreen) }
+        if state == .collapsed { expand() }
     }
 
     private func hoverExited() {
@@ -367,34 +380,44 @@ public final class NotchPanelController {
         refreshScreen()
         collapse()
         applyFrame(for: .collapsed, transition: .immediate)
-        Log.panel.notice("新几何: 刘海=\(self.notchFrame.debugString, privacy: .public) 顶部留白=\(Double(self.topInset), privacy: .public)")
+        hover.resetTracking()
+        Log.panel.notice("新几何: 顶部锚点=\(self.anchorRect.debugString, privacy: .public) 顶部留白=\(Double(self.topInset), privacy: .public)")
     }
 
     private func refreshScreen() {
         let screens = NSScreen.screens
+        screen = screens.first(where: { $0.hasNotch }) ?? NSScreen.main ?? screens.first
+        anchorRect = screen.flatMap(anchorFrame(on:)) ?? .zero
+        updateGeometry()
+    }
 
-        if let notched = screens.first(where: { $0.notchFrame != nil }), let frame = notched.notchFrame {
-            screen = notched
-            notchFrame = frame
-        } else if let fallback = NSScreen.main ?? screens.first {
-            // 无刘海机器 / 全外接屏：退化为「菜单栏中央一段」（PLAN.md §4.8）
-            screen = fallback
-            let width = min(320, fallback.frame.width * 0.25)
-            let height = max(fallback.menubarHeight, 24)
-            notchFrame = CGRect(
-                x: fallback.frame.midX - width / 2,
-                y: fallback.frame.maxY - height,
-                width: width,
-                height: height
-            )
-        } else {
-            screen = nil
-            notchFrame = .zero
-        }
+    private func selectScreen(_ target: NSScreen) {
+        guard target != screen else { return }
+        screen = target
+        anchorRect = anchorFrame(on: target) ?? .zero
+        updateGeometry()
+        applyFrame(for: state, transition: .immediate)
+        Log.panel.notice("切换到显示器: \(target.localizedName, privacy: .public)")
+    }
 
+    private func anchorFrame(on screen: NSScreen) -> CGRect? {
+        if let notchFrame = screen.notchFrame { return notchFrame }
+
+        // 无刘海屏（包括外接显示器）使用菜单栏中央作为面板锚点。
+        let width = min(320, screen.frame.width * 0.25)
+        let height = max(screen.menubarHeight, 24)
+        return CGRect(
+            x: screen.frame.midX - width / 2,
+            y: screen.frame.maxY - height,
+            width: width,
+            height: height
+        )
+    }
+
+    private func updateGeometry() {
         // 内容顶部留白取「刘海高度」与「菜单栏高度」的较大值：
         // 有刘海的屏幕上二者相差 1pt 左右，取大值可确保内容不压到菜单栏。
-        topInset = max(notchFrame.height, screen?.menubarHeight ?? 0)
+        topInset = max(anchorRect.height, screen?.menubarHeight ?? 0)
 
         let available = (screen?.frame.width ?? 1440) - 40
         expandedSize = CGSize(
@@ -414,10 +437,10 @@ public final class NotchPanelController {
     private func targetFrame(for state: State) -> CGRect {
         let size = state == .expanded
             ? expandedSize
-            : CGSize(width: notchFrame.width, height: notchFrame.height)
+            : CGSize(width: anchorRect.width, height: anchorRect.height)
         return CGRect(
-            x: notchFrame.midX - size.width / 2,
-            y: notchFrame.maxY - size.height,
+            x: anchorRect.midX - size.width / 2,
+            y: anchorRect.maxY - size.height,
             width: size.width,
             height: size.height
         )
@@ -465,17 +488,21 @@ public final class NotchPanelController {
         }
     }
 
-    /// 热区：收起态略微外扩（否则贴着刘海很难命中），展开态跟随面板整体。
-    /// 无刘海屏幕且设置关闭时返回 `nil` —— 悬停完全不触发（`HoverMonitor` 对 nil 直接跳过）。
-    private func currentHotZone() -> CGRect? {
-        // 每次现算而不是缓存：插拔显示器后 hasNotch 会变，热区必须立刻跟上
-        guard hoverWithoutNotch || screen?.hasNotch == true else { return nil }
-        switch state {
-        case .collapsed:
-            return notchFrame.insetBy(dx: -48, dy: -10)
-        case .expanded:
-            return targetFrame(for: .expanded).insetBy(dx: -10, dy: -10)
+    /// 每块屏幕都有独立触发区；未选中的屏幕使用刘海或顶部中央，当前屏幕跟随面板。
+    private func currentHotZones() -> [HoverMonitor.Zone] {
+        NSScreen.screens.compactMap { candidate in
+            guard candidate.hasNotch || hoverWithoutNotch,
+                  let anchor = anchorFrame(on: candidate) else { return nil }
+
+            let frame = candidate == screen && state == .expanded
+                ? targetFrame(for: .expanded).insetBy(dx: -10, dy: -10)
+                : anchor.insetBy(dx: -48, dy: -10)
+            return (screen: candidate, frame: frame)
         }
+    }
+
+    private func currentHotZone() -> CGRect? {
+        currentHotZones().first { $0.screen == screen }?.frame
     }
 
     // MARK: - 调试用
@@ -484,7 +511,7 @@ public final class NotchPanelController {
         let screenName = screen?.localizedName ?? "nil"
         return """
         屏幕: \(screenName)
-        刘海 frame: \(notchFrame)
+        顶部锚点: \(anchorRect)
         顶部留白: \(topInset)
         展开尺寸: \(expandedSize)
         当前状态: \(state)

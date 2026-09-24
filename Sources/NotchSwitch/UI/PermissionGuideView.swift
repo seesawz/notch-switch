@@ -1,7 +1,7 @@
 import NotchKit
 import SwiftUI
 
-/// 权限引导窗口（Kimi 风格：卡片式分区 + 状态胶囊 + 品牌色点缀）。
+/// 设置中的权限页，也用于首次启动时引导授权。
 struct PermissionGuideView: View {
 
     @ObservedObject var permissions: PermissionsModel
@@ -47,7 +47,7 @@ struct PermissionGuideView: View {
             footer
         }
         .padding(24)
-        .frame(width: 480)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .tint(Kimi.accent)
     }
 
@@ -55,9 +55,11 @@ struct PermissionGuideView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("NotchSwitch 需要两项系统权限")
+            Text(permissions.allGranted ? "权限状态" : "NotchSwitch 需要两项系统权限")
                 .font(.system(size: 16, weight: .bold))
-            Text("两项都拿到之后，本窗口会自动显示为「已授权」。授权状态每 2 秒自动重新检测，不需要手动刷新。")
+            Text(permissions.allGranted
+                 ? "所需权限均已开启，窗口列表与缩略图可以正常工作。"
+                 : "授权状态会自动更新。开启辅助功能和屏幕录制后，NotchSwitch 才能完整显示并切换窗口。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -68,10 +70,10 @@ struct PermissionGuideView: View {
     /// 运行位置警告：TCC 与路径绑定，位置不对会导致「开关开着但仍未授权」
     private var environmentWarning: String? {
         guard permissions.isAppBundle else {
-            return "当前不是以 .app 包运行（\(permissions.bundlePath)）。这种方式下系统不会正确记住授权，请改用 build/NotchSwitch.app 运行。"
+            return "当前不是以 .app 应用包运行。系统权限与应用签名相关，请通过 NotchSwitch.app 启动。"
         }
         guard !permissions.isInApplicationsFolder else { return nil }
-        return "当前运行位置：\(permissions.bundlePath)\n建议把 NotchSwitch.app 拖到「应用程序」文件夹后再授权——系统设置里更容易找到它，也不会因重新构建而失配。"
+        return "建议把 NotchSwitch.app 拖到「应用程序」文件夹后再授权——系统设置里更容易找到它，重新构建时也不容易造成权限失配。"
     }
 
     /// 橙色提示条（运行位置警告 / 需要重启）
@@ -156,10 +158,12 @@ struct PermissionGuideView: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("授权后如果一直显示「未授权」：系统设置里把 NotchSwitch 删掉（选中按 − 号），再重新授权即可。原因通常是应用签名变了，旧记录对不上号。")
-                .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !permissions.allGranted {
+                Text("授权后如果一直显示「未授权」：系统设置里把 NotchSwitch 删掉（选中按 − 号），再重新授权即可。原因通常是应用签名变了，旧记录对不上号。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack(spacing: 8) {
                 Spacer()

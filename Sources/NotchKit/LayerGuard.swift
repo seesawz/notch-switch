@@ -22,6 +22,29 @@ import ApplicationServices
 /// 看门狗的逐拍 miss 一律不解闩——否则全屏稳态里守卫会反复「置位 → 解除」，
 /// 解除空档里面板照样弹出（正是本 bug 的原始表现）。
 ///
+/// ── 证据维护：闩锁必须靠证据维持（2026-09-24 补充，修「闩锁卡死」）──
+///
+/// 「看门狗 miss 一律不解闩」有个死角：**没有 space 变化的铺满窗口**
+/// （Chrome 剧院模式 / JS 全屏、游戏无边框全屏等）会经看门狗补置闩
+/// （补置本就是它的职责），但这类「全屏」进出**都不发 space 通知**——
+/// 窗口一消失，检测永远 miss，闩锁却再无任何路径解除。实测（2026-09-24，
+/// macOS 27）：Chrome 一个铺满屏幕的普通窗口存在 2 秒即置闩，窗口关闭后
+/// 面板在**所有屏幕**上唤不出——悬停与菜单展开全被 `isSuspended`
+/// 静默拦截，直到下一次 space 切换才可能自愈。
+///
+/// 解法：闩锁改为**靠证据维持**。证据 = 形状命中（AX/CG）**或**目标屏
+/// 菜单栏窗口缺失。后者是本次实测新得的稳态信号：真全屏 Space 下系统会把
+/// 菜单栏窗口（layer 24，owner「Window Server」）整个收走（TextEdit 实测
+/// 全屏期间 CGWindowList 无 layer-24 窗口），而普通窗口再大也只是 layer 0，
+/// 盖不住也删不掉它——「菜单栏窗口缺失」⟺ 顶部边缘真的被全屏表面占着，
+/// 与闩锁要表达的语义严丝合缝，且它**不随应用而漏**（形状检测稳态漏判
+/// 因应用而异，复测 TextEdit 稳态 AX 仍报全帧）。连续 3 拍既无形状命中、
+/// 菜单栏又在位 → 证据过期，解闩。真全屏稳态下菜单栏必然缺失，v1.0.1
+/// 修掉的「全屏上面板弹出」不会回归。
+///
+/// 例外：系统开了「自动显示和隐藏菜单栏」时菜单栏窗口常态缺失，该信号
+/// 不可用，检测侧直接跳过（此时退回「形状连续 miss 3 拍」的弱化规则）。
+///
 /// ── 检测在后台线程执行（ADR-042）──
 ///
 /// AX 检测要对每个常规应用做多次 Mach IPC（读窗口表、subrole、frame），
@@ -67,6 +90,9 @@ public final class LayerGuard {
     /// 闩置位的时间。用于识别「进入动画的第二发 space 通知」：它在置位后
     /// ~1.2s 内到达且检测不到全屏（稳态已开始漏判），不能据此解闩。
     private var fullScreenLatchSetAt = Date.distantPast
+    /// 证据维护计数：闩锁在位时，连续「无任何证据」的看门狗拍数。
+    /// 见类头「证据维护」一节。
+    private var staleEvidenceTicks = 0
     /// 解除前的复核任务（退出动画可能让检测短暂为真，延迟一拍再确认）
     private var clearVerifyWork: DispatchWorkItem?
     /// 闩置位后多少秒内，space 变化的 miss 视为「进入动画余波」而不解闩。
@@ -74,6 +100,10 @@ public final class LayerGuard {
     private static let echoGraceInterval: TimeInterval = 2.0
     /// 复核延迟：space 变化后等动画收尾再确认一次是否真的退出全屏。
     private static let clearVerifyDelay: TimeInterval = 0.6
+    /// 证据维护：连续多少拍「形状未命中且菜单栏在位」后认定闩锁证据过期。
+    /// 3 拍 ≈ 3s：足够容忍 Mission Control 之类的瞬时桌面变化，
+    /// 又能把「铺满窗口消失后面板唤不出」的窗口压到秒级。
+    private static let staleEvidenceUnlatchTicks = 3
 
     // MARK: 异步检测管线（ADR-042）
 
@@ -87,11 +117,18 @@ public final class LayerGuard {
         let targetScreenFrame: CGRect
         /// 常规应用的 pid 列表（AX 检测只看这些）
         let regularAppPIDs: [pid_t]
+        /// 系统开了「自动显示和隐藏菜单栏」。开启时菜单栏窗口常态缺失，
+        /// 「菜单栏缺失 = 顶部被覆盖」这条信号不可用，检测时直接跳过。
+        let menuBarAutoHide: Bool
     }
 
     /// 一次检测的结果。检测器只回答「是/否」，决策全在主线程。
     private struct DetectionResult: Sendable {
+        /// 形状命中（AX/CG 全帧）。进出动画期可靠，稳态因应用而异。
         let fullScreen: Bool
+        /// 顶部边缘是否仍被全屏表面占着：形状命中**或**目标屏菜单栏窗口缺失。
+        /// 维持闩锁用——真全屏稳态下二者至少一条为真。
+        let topEdgeCovered: Bool
         let systemModal: Bool
     }
 
@@ -156,6 +193,7 @@ public final class LayerGuard {
         clearVerifyWork = nil
         queuedRequest = nil
         detectionInFlight = false
+        staleEvidenceTicks = 0
     }
 
     // MARK: - 评估
@@ -249,7 +287,8 @@ public final class LayerGuard {
             targetScreenFrame: screenProvider?()?.frame ?? .zero,
             regularAppPIDs: NSWorkspace.shared.runningApplications
                 .filter { $0.activationPolicy == .regular }
-                .map(\.processIdentifier)
+                .map(\.processIdentifier),
+            menuBarAutoHide: UserDefaults.standard.bool(forKey: "_HIHideMenuBar")
         )
     }
 
@@ -278,6 +317,28 @@ public final class LayerGuard {
                 scheduleClearVerify()
             case .keep:
                 break
+            }
+
+            // 证据维护（类头「证据维护」一节）：闩锁靠证据维持。
+            // 铺满屏幕的普通窗口（剧院模式 / 无边框全屏）进出都不发 space
+            // 通知，窗口消失后这里若不做处理，闩锁永远无人解除——面板从此
+            // 唤不出。菜单栏窗口在位且形状未命中，说明顶部边缘已经空出来，
+            // 连续 3 拍即解闩。真全屏稳态下菜单栏窗口必然缺失，不会走到这里。
+            if fullScreenLatch {
+                if result.topEdgeCovered {
+                    staleEvidenceTicks = 0
+                } else {
+                    staleEvidenceTicks += 1
+                    if staleEvidenceTicks >= Self.staleEvidenceUnlatchTicks {
+                        fullScreenLatch = false
+                        staleEvidenceTicks = 0
+                        Log.layer.notice(
+                            "全屏证据连续 \(Self.staleEvidenceUnlatchTicks, privacy: .public) 拍缺失且菜单栏在位 → 解除闩锁（覆盖面已消失，疑似无 space 变化的铺满窗口）"
+                        )
+                    }
+                }
+            } else {
+                staleEvidenceTicks = 0
             }
 
         case .clearVerify:
@@ -396,10 +457,40 @@ public final class LayerGuard {
         return false
     }
 
-    /// 后台检测入口：一次跑完全屏检测与模态检测。
+    /// 稳态信号：目标屏顶部的菜单栏窗口是否缺失（类头「证据维护」一节）。
+    ///
+    /// 真全屏 Space 下系统把菜单栏窗口（layer = mainMenu，owner「Window
+    /// Server」）整个收走；普通窗口再大也只是 layer 0，盖不住它。因此
+    /// 「菜单栏窗口缺失」⟺ 顶部边缘真被全屏表面占着。判定用「窗口垂直
+    /// 中心落在目标屏顶部条带内」而非矩形相交——多屏时相邻屏的菜单栏窗口
+    /// 可能与目标屏顶部擦边（几 pt），中心判定不受影响。
+    /// 「自动隐藏菜单栏」开启时窗口常态缺失，信号不可用，直接视为在位
+    /// （此时闩锁维持退回「形状连续 miss」的弱化规则，见证据维护）。
+    nonisolated private static func isMenuBarMissing(context: DetectionContext) -> Bool {
+        guard !context.menuBarAutoHide else { return false }
+        guard context.targetScreenFrame != .zero else { return false }
+        let stripMaxY = context.targetScreenFrame.maxY
+        let stripMinY = stripMaxY - 32
+        let menuBarLevel = CGWindowLevelForKey(.mainMenuWindow)   // = 24，菜单栏所在层
+        for info in windowList() {
+            guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  layer == menuBarLevel else { continue }
+            guard (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1 > 0 else { continue }
+            guard let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let cg = CGRect(dictionaryRepresentation: dict as CFDictionary) else { continue }
+            guard cg.width > 100 else { continue }   // 真菜单栏横贯整屏；排除零碎的 layer-24 小窗
+            let nsMidY = context.mainScreenMaxY - cg.midY
+            if nsMidY >= stripMinY, nsMidY <= stripMaxY { return false }
+        }
+        return true
+    }
+
+    /// 后台检测入口：一次跑完全屏检测、顶部覆盖与模态检测。
     nonisolated private static func performDetection(context: DetectionContext) -> DetectionResult {
-        DetectionResult(
-            fullScreen: isFullScreenActive(context: context),
+        let fullScreen = isFullScreenActive(context: context)
+        return DetectionResult(
+            fullScreen: fullScreen,
+            topEdgeCovered: fullScreen || isMenuBarMissing(context: context),
             systemModal: isSystemModalPresent(myPID: context.myPID)
         )
     }

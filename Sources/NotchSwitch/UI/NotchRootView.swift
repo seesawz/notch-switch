@@ -3,9 +3,8 @@ import SwiftUI
 
 /// 刘海面板的内容：横向窗口预览条（Kimi 风格 + Liquid Glass）。
 ///
-/// 可视区固定 4 张（PLAN.md §6.1），窗口多于 4 个时直接滚轮逐张滚动（§6.5）。
-/// 溢出发现性（R17 / ADR-044）：卡片行 leading 内边距由几何函数反推，
-/// 收起位（offset=0）保证第 5 张卡在右缘露出窄条，提示「可滚动」。
+/// 可视区容纳用户设置的卡片数，窗口更多时直接滚轮逐张滚动（§6.5）。
+/// 窗口多于可视数量时，右缘露出窄条提示「可滚动」。
 /// 材质统一走 `kimiGlass`（macOS 26+ Liquid Glass，低版本回退毛玻璃，见 KimiTheme）。
 struct NotchRootView: View {
 
@@ -14,20 +13,21 @@ struct NotchRootView: View {
     @ObservedObject var windowList: WindowListModel
     @ObservedObject var thumbnails: ThumbnailStore
     @ObservedObject var selection: PanelSelection
+    @ObservedObject var settings: AppSettings
     /// 用户在系统设置里的显示/辅助功能选项。材质与描边都由它决定，不在这里写死。
     @ObservedObject var display: SystemDisplayOptions
 
     var onActivate: (WindowInfo) -> Void
 
-    private let cardWidth: CGFloat = 176
-    private let cardImageHeight: CGFloat = 110
+    private var cardWidth: CGFloat {
+        min(176, (metrics.expandedSize.width - peekWidth) / CGFloat(settings.visibleCardCount) - cardSpacing)
+    }
+    private var cardImageHeight: CGFloat { cardWidth * 10 / 16 }
     private let cardSpacing: CGFloat = 12
-    /// 卡片步距 = 宽 + 间距（与 `PanelSelection.cardStride` 同源，改动需同步）
+    /// 卡片步距 = 宽 + 间距
     private var cardStride: CGFloat { cardWidth + cardSpacing }
-    private let horizontalPadding: CGFloat = 16
     /// 右缘「露头」宽度（R17 / ADR-044）：窗口多于可视数时，
-    /// 第 5 张卡在右缘露出这条窄边，提示「右边还有、可滚动」。
-    /// 实际 leading 内边距由 `NotchGeometry.cardRowLeadingPadding` 反推。
+    /// 下一张卡在右缘露出这条窄边，提示「右边还有、可滚动」。
     private let peekWidth: CGFloat = 12
     /// = 卡片 132 + 上下内边距 16（已移除 footer，见 §6.1）
     private let contentHeight: CGFloat = 148
@@ -64,7 +64,13 @@ struct NotchRootView: View {
                height: metrics.expandedSize.height,
                alignment: .top)
         .onAppear {
-            selection.update(totalCount: windowList.windows.count)
+            configureSelection()
+        }
+        .onChange(of: settings.visibleCardCount) { _, _ in
+            configureSelection()
+        }
+        .onChange(of: metrics.expandedSize.width) { _, _ in
+            configureSelection()
         }
         .onChange(of: windowList.windows.count) { _, newCount in
             selection.update(totalCount: newCount)
@@ -83,6 +89,18 @@ struct NotchRootView: View {
     }
 
     // MARK: - 预览带
+
+    private var cardRowViewportWidth: CGFloat {
+        let visibleCount = min(settings.visibleCardCount, windowList.windows.count)
+        let width = CGFloat(visibleCount) * cardStride - cardSpacing
+            + (windowList.windows.count > settings.visibleCardCount ? cardSpacing + peekWidth : 0)
+        return min(metrics.expandedSize.width, max(0, width))
+    }
+
+    private func configureSelection() {
+        selection.configure(visibleCount: settings.visibleCardCount, cardStride: cardStride)
+        selection.update(totalCount: windowList.windows.count)
+    }
 
     // 注意：`kimiGlass` 不消费被修饰的视图（只用 shape + content 构造新视图），
     // 所以这里必须用 `Color.clear` 占位、把真正的内容放进闭包。
@@ -116,15 +134,13 @@ struct NotchRootView: View {
     private var stripContent: some View {
         VStack(spacing: 0) {
             if windowList.windows.isEmpty {
-                emptyState
+                emptyState.padding(.vertical, 8)
             } else {
                 cardRow
             }
         }
-        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 裁切在这一层而不是 cardRow 上：这里上下各有 8pt 内边距，悬停放大外溢的
-        // ~2pt 与阴影留在框内；水平方向与 cardRow 同宽，滚出面板的卡片照旧被切掉。
+        // 面板外沿兜底裁切；卡片视口自身另有上下缓冲，避免悬停高亮被截掉。
         .clipped()
         // 灵动岛式收起：内容在收起开始的**一帧内**消失，只留空玻璃胶囊缩回刘海。
         // 预览图跟着面板一起缩会在亮色窗口上闪白（实测），所以内容不参与收起动画；
@@ -157,27 +173,19 @@ struct NotchRootView: View {
     /// 为什么不「换一批卡片」：那样每次切换都是内容瞬变，无论帧率多高看起来都是「跳」。
     /// 排成一条 + 位移，配合 `PanelSelection` 的逐帧跟随，才有原生滚动的手感。
     ///
-    /// 内边距是**非对称**的（ADR-044）：leading 由几何函数反推，保证 offset=0 时
-    /// 第 5 张卡在右缘露出 `peekWidth` 的窄条；trailing 保持常规 16。
-    /// 副作用即特性：滚到尽头（maxOffset）时右缘无露头，天然表示「到底了」。
+    /// 视口按可视卡片数自适应宽度并居中；超出时在右缘露出窄条提示还可滚动。
     private var cardRow: some View {
         HStack(spacing: cardSpacing) {
             ForEach(windowList.windows) { window in
                 card(for: window)
             }
         }
-        .padding(.leading, NotchGeometry.cardRowLeadingPadding(
-            expandedWidth: metrics.expandedSize.width,
-            cardStride: cardStride,
-            visibleCount: 4,
-            peekWidth: peekWidth
-        ))
-        .padding(.trailing, horizontalPadding)
         .offset(x: -selection.offset)
-        .frame(width: metrics.expandedSize.width, alignment: .leading)
-        // 不在这里 .clipped()：本视图边界正好贴着卡片，悬停放大（1.03）外溢的 ~2pt
-        // 会被裁掉，缩略图顶边描边恰好整条在那 2pt 里（表现为「悬停高亮没有顶边」）。
-        // 裁切统一放在 stripContent 层，那里上下各留了 8pt。
+        .frame(width: cardRowViewportWidth, alignment: .leading)
+        // 给悬停放大和阴影留出上下空间，再裁掉视口外的卡片。
+        .padding(.vertical, 8)
+        .clipped()
+        .frame(width: metrics.expandedSize.width, alignment: .center)
     }
 
     private func card(for window: WindowInfo) -> some View {

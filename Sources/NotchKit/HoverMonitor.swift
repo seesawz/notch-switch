@@ -9,12 +9,15 @@ import QuartzCore
 @MainActor
 public final class HoverMonitor {
 
-    /// 当前热区（屏幕坐标，原点左下）。切换收起/展开态时返回不同的矩形。
-    public var hotZoneProvider: (() -> CGRect?)?
-    public var onEnter: (() -> Void)?
+    public typealias Zone = (screen: NSScreen, frame: CGRect)
+
+    /// 各显示器的触发区；进入哪块屏幕，就把面板切到哪块屏幕。
+    public var hotZoneProvider: (() -> [Zone])?
+    public var onEnter: ((NSScreen) -> Void)?
     public var onLeave: (() -> Void)?
 
     private var isInside = false
+    private var enteredScreen: NSScreen?
     private var globalMonitor: Any?
     private var localMonitor: Any?
     private var safetyTimer: Timer?
@@ -56,8 +59,13 @@ public final class HoverMonitor {
         localMonitor = nil
         safetyTimer?.invalidate()
         safetyTimer = nil
-        // 重置判定状态：stop 后 restart 不应带着上次的进出结论
+        resetTracking()
+    }
+
+    /// 重算显示器布局后，让下一次鼠标事件重新判定当前热区。
+    func resetTracking() {
         isInside = false
+        enteredScreen = nil
     }
 
     private func handleMouseMoved() {
@@ -75,31 +83,35 @@ public final class HoverMonitor {
     }
 
     private func evaluate() {
-        guard let zone = hotZoneProvider?() else { return }
         let location = NSEvent.mouseLocation
-        var inside = zone.contains(location)
+        let zone = hotZoneProvider?().first { $0.frame.contains(location) }
+        let changesScreen = zone.map { $0.screen != enteredScreen } ?? false
+        let entering = zone != nil && (!isInside || changesScreen)
 
         // 正在拖动其他窗口（按住左键）时不触发展开（ADR-030）：
         // 拖窗口经过刘海时面板突然弹出既挡视线，还可能吞掉松手点击造成误切换。
         // 只抑制「进入」：已展开态下的按住（比如正在点卡片）不能把面板收走，
         // 松手后下一次 mouseMoved 会正常判定进入。
-        if inside, !isInside, NSEvent.pressedMouseButtons & 1 != 0 {
-            inside = false
+        if entering, NSEvent.pressedMouseButtons & 1 != 0 {
+            return
         }
 
-        guard inside != isInside else { return }
+        let inside = zone != nil
+        guard inside != isInside || changesScreen else { return }
         isInside = inside
+        enteredScreen = zone?.screen
 
         Log.hover.debug(
             """
             热区\(inside ? "进入" : "离开", privacy: .public) \
             鼠标=\(location.debugString, privacy: .public) \
-            热区=\(zone.debugString, privacy: .public)
+            屏幕=\(zone?.screen.localizedName ?? "nil", privacy: .public) \
+            热区=\(zone?.frame.debugString ?? "nil", privacy: .public)
             """
         )
 
-        if inside {
-            onEnter?()
+        if let zone {
+            onEnter?(zone.screen)
         } else {
             onLeave?()
         }
@@ -107,6 +119,8 @@ public final class HoverMonitor {
 
     /// 供调试面板显示当前判定状态
     public var debugState: String {
-        "isInside=\(isInside)  热区=\(hotZoneProvider?()?.debugString ?? "nil")  鼠标=\(NSEvent.mouseLocation.debugString)"
+        let location = NSEvent.mouseLocation
+        let zone = hotZoneProvider?().first { $0.frame.contains(location) }
+        return "isInside=\(isInside)  屏幕=\(zone?.screen.localizedName ?? "nil")  热区=\(zone?.frame.debugString ?? "nil")  鼠标=\(location.debugString)"
     }
 }

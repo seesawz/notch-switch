@@ -16,10 +16,10 @@ public final class PanelSelection: ObservableObject {
     /// 否则点击后面板直接缩回去，用户不知道是自己没点中还是已经生效了。
     @Published public private(set) var activatingWindowID: CGWindowID?
 
-    /// 可视卡片数（固定 4，PLAN.md §6.1 / ADR-009）
-    public let visibleCount: Int
+    /// 可视卡片数
+    public private(set) var visibleCount: Int
     /// 每张卡占用的水平步距 = 卡片宽 + 间距
-    public let cardStride: CGFloat
+    public private(set) var cardStride: CGFloat
 
     private var follow = ScrollFollow()
     private var ticker: Timer?
@@ -34,6 +34,14 @@ public final class PanelSelection: ObservableObject {
     public init(visibleCount: Int = 4, cardStride: CGFloat = 188) {
         self.visibleCount = visibleCount
         self.cardStride = cardStride
+    }
+
+    /// 设置变化后同步布局参数，并把当前滚动位置收敛到新范围。
+    public func configure(visibleCount: Int, cardStride: CGFloat) {
+        self.visibleCount = visibleCount
+        self.cardStride = cardStride
+        follow.clamp(maxOffset: maxOffset)
+        offset = follow.offset
     }
 
     /// 最大位移：最后一批卡片刚好贴齐
