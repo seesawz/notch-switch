@@ -49,7 +49,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.delegate = self
 
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "开发版"
-        let header = NSMenuItem(title: "NotchSwitch \(version)", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "Notch \(version)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
         menu.addItem(.separator())
@@ -69,7 +69,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         settings.target = self
         menu.addItem(settings)
 
-        let quit = NSMenuItem(title: "退出 NotchSwitch", action: #selector(quit), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "退出 Notch", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
     }
@@ -78,14 +78,14 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         guard let button = statusItem.button else { return }
         let granted = permissions.allGranted
         let symbol = granted ? "menubar.rectangle" : "exclamationmark.triangle.fill"
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "NotchSwitch") {
+        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "Notch") {
             button.image = image
         } else {
             button.title = granted ? "◧" : "!"
         }
         button.toolTip = granted
-            ? "NotchSwitch — 刘海窗口切换器"
-            : "NotchSwitch 尚未完成授权，点这里处理"
+            ? "Notch — 刘海窗口切换器"
+            : "Notch 尚未完成授权，点这里处理"
     }
 
     /// 每次展开菜单时刷新状态，避免显示过期信息

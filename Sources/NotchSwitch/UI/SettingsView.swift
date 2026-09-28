@@ -73,7 +73,7 @@ struct SettingsView: View {
                     .background(Kimi.accent.opacity(0.11), in: RoundedRectangle(cornerRadius: 10))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("NotchSwitch")
+                    Text("Notch")
                         .font(.system(size: 13, weight: .semibold))
                     Text("设置")
                         .font(.system(size: 11))
@@ -158,7 +158,7 @@ struct SettingsView: View {
                         Image(systemName: settings.launchAtLoginError == nil ? "info.circle" : "exclamationmark.triangle")
                             .foregroundStyle(settings.launchAtLoginError == nil ? Color.orange : Color.red)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(settings.launchAtLoginError ?? "请在系统设置的“登录项”中允许 NotchSwitch。")
+                            Text(settings.launchAtLoginError ?? "请在系统设置的“登录项”中允许 Notch。")
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -259,7 +259,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 22) {
             paneHeader("关于", subtitle: "应用信息与辅助工具")
 
-            settingsGroup("NotchSwitch") {
+            settingsGroup("Notch") {
                 infoRow(icon: "tag", title: "版本", value: appVersion)
             }
 

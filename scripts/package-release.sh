@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 打发布包：NotchSwitch-<版本>.dmg
+# 打发布包：Notch-<版本>.dmg
 #
 # 产物结构：DMG 里放 NotchSwitch.app + 指向 /Applications 的软链，
 # 用户打开后拖进去即完成安装（macOS 的惯例装法）。
@@ -12,6 +12,7 @@
 # 说明:
 #   - 版本号读自 Resources/Info.plist 的 CFBundleShortVersionString
 #   - DMG 输出到 ~/Library/Developer/NotchSwitch/build/（与 .app 同目录，不上 Spotlight）
+#   - 内部 .app 包名保持 NotchSwitch.app，沿用已有安装路径与 macOS 权限记录
 #   - App 的签名仍由 build-app.sh 负责；DMG 本身不需要签名
 set -euo pipefail
 
@@ -37,10 +38,10 @@ if [[ ! -d "$APP" ]]; then
 fi
 
 VERSION="$(defaults read "$APP/Contents/Info.plist" CFBundleShortVersionString)"
-DMG="$HOME/Library/Developer/NotchSwitch/build/NotchSwitch-$VERSION.dmg"
+DMG="$HOME/Library/Developer/NotchSwitch/build/Notch-$VERSION.dmg"
 
 echo "==> 组装 DMG 暂存目录"
-STAGE="$(mktemp -d)/NotchSwitch $VERSION"
+STAGE="$(mktemp -d)/Notch $VERSION"
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/NotchSwitch.app"
 ln -s /Applications "$STAGE/Applications"
@@ -48,11 +49,11 @@ ln -s /Applications "$STAGE/Applications"
 echo "==> 生成 $DMG"
 rm -f "$DMG"
 hdiutil create \
-  -volname "NotchSwitch $VERSION" \
+  -volname "Notch $VERSION" \
   -srcfolder "$STAGE" \
   -format UDZO \
   -fs HFS+ \
   "$DMG"
 
 echo "==> 完成: $DMG"
-echo "    校验: hdiutil attach \"$DMG\" && open /Volumes/NotchSwitch*"
+echo "    校验: hdiutil attach \"$DMG\" && open /Volumes/Notch*"

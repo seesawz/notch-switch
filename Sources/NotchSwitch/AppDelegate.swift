@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: - 生命周期
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Log.app.notice("NotchSwitch 启动 · bundle=\(Bundle.main.bundleURL.path, privacy: .public)")
+        Log.app.notice("Notch 启动 · bundle=\(Bundle.main.bundleURL.path, privacy: .public)")
         // 滚动方向以用户的系统设置为依据（ADR-024），启动时留痕可审计
         Log.app.notice("滚动方向设置: 自然滚动=\(ScrollDelta.naturalScrollingEnabled, privacy: .public)（预览带语义：下滚/左滑=前进）")
         permissions.start()
@@ -200,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             Log.app.error("当前不是 .app 包运行，无法自动重启，请手动重启")
             return
         }
-        Log.app.notice("重启 NotchSwitch")
+        Log.app.notice("重启 Notch")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { [weak self] _, error in
@@ -223,7 +223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         let window = makeWindow(
-            title: "NotchSwitch 调试",
+            title: "Notch 调试",
             view: AnyView(DebugPanelView(textProvider: { [weak self] in self?.debugText() ?? "" })),
             styleMask: [.titled, .closable, .resizable, .miniaturizable]
         )
@@ -249,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         let window = makeWindow(
-            title: "NotchSwitch 设置",
+            title: "Notch 设置",
             view: view,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             size: CGSize(width: 820, height: 580)
@@ -299,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func debugText() -> String {
         var lines: [String] = []
-        lines.append("NotchSwitch 调试信息")
+        lines.append("Notch 调试信息")
         lines.append("时间: \(Date())")
         lines.append("")
         lines.append("== 屏幕 ==")

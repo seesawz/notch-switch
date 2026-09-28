@@ -38,7 +38,7 @@ struct PermissionGuideView: View {
             }
 
             if permissions.needsRelaunch {
-                banner("已授权：需要重启 NotchSwitch 才会完全生效。",
+                banner("已授权：需要重启 Notch 才会完全生效。",
                        icon: "arrow.triangle.2.circlepath",
                        color: .orange)
                     .padding(.top, 12)
@@ -55,11 +55,11 @@ struct PermissionGuideView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(permissions.allGranted ? "权限状态" : "NotchSwitch 需要两项系统权限")
+            Text(permissions.allGranted ? "权限状态" : "Notch 需要两项系统权限")
                 .font(.system(size: 16, weight: .bold))
             Text(permissions.allGranted
                  ? "所需权限均已开启，窗口列表与缩略图可以正常工作。"
-                 : "授权状态会自动更新。开启辅助功能和屏幕录制后，NotchSwitch 才能完整显示并切换窗口。")
+                 : "授权状态会自动更新。开启辅助功能和屏幕录制后，Notch 才能完整显示并切换窗口。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -159,7 +159,7 @@ struct PermissionGuideView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !permissions.allGranted {
-                Text("授权后如果一直显示「未授权」：系统设置里把 NotchSwitch 删掉（选中按 − 号），再重新授权即可。原因通常是应用签名变了，旧记录对不上号。")
+                Text("授权后如果一直显示「未授权」：系统设置里把 Notch 删掉（选中按 − 号），再重新授权即可。原因通常是应用签名变了，旧记录对不上号。")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -167,7 +167,7 @@ struct PermissionGuideView: View {
 
             HStack(spacing: 8) {
                 Spacer()
-                Button("重启 NotchSwitch", action: onRelaunch)
+                Button("重启 Notch", action: onRelaunch)
                     .buttonStyle(.borderedProminent)
                     .disabled(!permissions.needsRelaunch)
             }

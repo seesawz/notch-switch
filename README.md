@@ -1,4 +1,4 @@
-# NotchSwitch
+# Notch
 
 **把 MacBook 的刘海，变成你手上最快的窗口切换器。**
 
@@ -23,7 +23,7 @@ Dock 管应用，`⌘Tab` 管应用，调度中心管全部但太吵。
 
 **没有一个东西管「我现在想切到那个窗口」。**
 
-NotchSwitch 就是干这个的：**一眼看到窗口里是什么，一次点击切过去。**
+Notch 就是干这个的：**一眼看到窗口里是什么，一次点击切过去。**
 
 ---
 
@@ -31,7 +31,7 @@ NotchSwitch 就是干这个的：**一眼看到窗口里是什么，一次点击
 
 **方式一：下载安装包（推荐）**
 
-到 [**Releases**](https://github.com/seesawz/notch-switch/releases/latest) 下载 `NotchSwitch.dmg`，打开，把 App 拖进「应用程序」，启动即可。
+到 [**Releases**](https://github.com/seesawz/notch-switch/releases/latest) 下载 `Notch-1.0.9.dmg`，打开，把 App 拖进「应用程序」，启动即可。
 
 > App 用的是自签名，没做公证。首次打开若提示「无法验证开发者」：右键 App →「打开」，或在终端执行：
 >
@@ -112,7 +112,7 @@ cd notch-switch
 
 **屏幕录制** —— 抓窗口画面和标题。缺了它缩略图会退化成应用图标，其余功能照常。
 
-两项权限都只在本地使用，NotchSwitch **不联网、不上传任何数据、没有遥测**。
+两项权限都只在本地使用，Notch **不联网、不上传任何数据、没有遥测**。
 
 </details>
 

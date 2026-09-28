@@ -69,7 +69,7 @@ final class AppSettings: ObservableObject {
             }
             refreshLaunchAtLoginStatus()
             if launchAtLogin != enabled {
-                launchAtLoginError = "macOS 未确认登录项状态，请在系统设置中检查 NotchSwitch。"
+                launchAtLoginError = "macOS 未确认登录项状态，请在系统设置中检查 Notch。"
             }
         } catch {
             launchAtLoginError = "无法更新登录项：\(error.localizedDescription)"
